@@ -119,6 +119,7 @@ packages:
       - restic             # quarterly class 1 restore-test from lillebror against birk (homelab docs/runbooks/class1-restore-test.md, 2026-11-06)
       - mkvtoolnix         # mkvmerge - lossless remux of H.264-in-AVI recordings on mattis media/recordings (ffmpeg gets B-frame timestamps wrong, 2026-11-15)
     casks:
+      - dbeaver-community  # database GUI - Tomas views the preschool contact list SQLite (back from archived 2026-12-06)
       - rustdesk           # open-source remote desktop
       - soundsource        # per-app audio control
     mas:

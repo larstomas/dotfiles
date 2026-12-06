@@ -81,7 +81,6 @@ archived:
       - bruno # git-friendly API client
       - carbon-copy-cloner # bootable disk backup & cloning
       - cryptomator # encrypted vaults for cloud storage
-      - dbeaver-community # universal database GUI
       - docker-desktop # Docker for Mac
       - easyfind # file & folder search utility (rebuild 2026-09-07 — never opened)
       - fluor # per-app function-key behavior switcher (rebuild 2026-09-07 — never opened)
