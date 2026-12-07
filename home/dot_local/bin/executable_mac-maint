@@ -1,83 +1,299 @@
 #!/usr/bin/env bash
-# mac-maint — Homebrew/App Store/zinit maintenance for every Mac (chezmoi-managed copy of
-# ~/Public/.inst-familj/homebrew/maint.sh, the family installer's script). Log: see LOG_FILE.
-set -uo pipefail  # Continue on error (no -e)
+# mac-maint - Homebrew/App Store/zinit maintenance for every Mac (chezmoi-managed copy of
+# ~/Public/.inst-familj/homebrew/maint.sh, the family installer's script).
+#
+#   mac-maint                 maintain this Mac
+#   mac-maint --all           maintain every Mac in ~/Sync/.config/mac-maint/hosts: the others over ssh
+#                             to <host>.local in the background (LAN, so a Tailscale upgrade cannot cut
+#                             the session), this one in the foreground, then each Mac's report
+#   mac-maint report [host]   the latest run of this Mac (or host), step by step
+#   mac-maint history [host]  every run, one line each
+#
+# Every run writes:
+#   ~/.local/state/mac-maint/runs/<run>.log   full output, the 12 newest kept; latest.log points at the newest
+#   history (TSV, one row per step)           ~/Sync/.local/state/mac-maint/<host>.tsv when ~/Sync exists,
+#                                             so one Mac can read them all; else ~/.local/state/mac-maint/history.tsv
+#   History columns: run (start, YYYY-MM-DDTHH:MM:SS), host, step, status (ok|failed|note|aborted),
+#   seconds, detail (first error line, or the note). The last row of a run has step "summary".
+#
+# Continues past a failed step (no -e) and lists every failed step at the end.
+set -uo pipefail
 
-# Ask for admin password up front (before logging starts)
-sudo -v
+[ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"  # ssh sessions start without it
 
-# Set up logging (XDG state dir; this script lives in ~/.local/bin via chezmoi)
-LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/mac-maint"
-mkdir -p "$LOG_DIR"
-LOG_FILE="$LOG_DIR/maint.log"
+HOST=$(hostname -s)
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/mac-maint"
+SHARED_STATE_DIR="$HOME/Sync/.local/state/mac-maint"
+HOSTS_FILE="$HOME/Sync/.config/mac-maint/hosts"
+LOGS_KEPT=12
+TAILSCALE_CLI=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+XCODE_MAS_ID=497799835
+
+history_file() {  # [host]
+  local host=${1:-$HOST}
+  if [ -d "$HOME/Sync/.local/state" ]; then echo "$SHARED_STATE_DIR/$host.tsv"; else echo "$STATE_DIR/history.tsv"; fi
+}
+
+# ---------------------------------------------------------------- report / history
+
+show_report() {  # [host]
+  local file run
+  file=$(history_file "${1:-}")
+  [ -s "$file" ] || { echo "mac-maint: no history in $file" >&2; return 1; }
+  run=$(awk -F'\t' 'NR > 1 { last = $1 } END { print last }' "$file")
+  echo "mac-maint $(basename "$file" .tsv) $run"
+  awk -F'\t' -v run="$run" '$1 == run { printf "  %-8s %-18s %5ss  %s\n", $4, $3, $5, $6 }' "$file"
+}
+
+show_history() {  # [host]
+  local file
+  file=$(history_file "${1:-}")
+  [ -s "$file" ] || { echo "mac-maint: no history in $file" >&2; return 1; }
+  awk -F'\t' '$3 == "summary" { printf "%s  %-10s %-8s %s\n", $1, $2, $4, $6 }' "$file"
+}
+
+# ---------------------------------------------------------------- --all
+
+run_all() {
+  [ -s "$HOSTS_FILE" ] || { echo "mac-maint: no host list in $HOSTS_FILE" >&2; exit 2; }
+  local hosts=() remote_hosts=() remote_pids=() host pid failed=0
+  while IFS= read -r host; do hosts+=("$host"); done < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$HOSTS_FILE")
+
+  for host in "${hosts[@]}"; do
+    [ "$host" = "$HOST" ] && continue
+    if pid=$(ssh -o ConnectTimeout=10 -o HostName="$host.local" "$host" \
+        'nohup ~/.local/bin/mac-maint >/dev/null 2>&1 </dev/null & echo $!'); then
+      echo "==> $host: mac-maint started (pid $pid, log on $host: ~/.local/state/mac-maint/latest.log)"
+      remote_hosts+=("$host"); remote_pids+=("$pid")
+    else
+      echo "==> $host: not reachable on $host.local, skipped"; failed=1
+    fi
+  done
+
+  [[ " ${hosts[*]} " == *" $HOST "* ]] && { "$0" || failed=1; }
+
+  local i
+  for i in "${!remote_hosts[@]}"; do
+    host=${remote_hosts[$i]}; pid=${remote_pids[$i]}
+    echo "==> waiting for $host"
+    # ssh failing (Mac asleep, network blip) counts as still running; the run itself is nohup'ed
+    while ! ssh -o ConnectTimeout=10 -o HostName="$host.local" "$host" "! kill -0 $pid 2>/dev/null" 2>/dev/null; do sleep 30; done
+  done
+
+  local report
+  for host in "${hosts[@]}"; do
+    if [ "$host" = "$HOST" ]; then report=$(show_report)
+    else report=$(ssh -o ConnectTimeout=10 -o HostName="$host.local" "$host" '.local/bin/mac-maint report' 2>&1)
+    fi
+    printf '\n%s\n' "$report"
+    grep -qE '^  (failed|aborted) ' <<< "$report" && failed=1
+  done
+  exit "$failed"
+}
+
+case "${1:-}" in
+  report)  show_report "${2:-}"; exit ;;
+  history) show_history "${2:-}"; exit ;;
+  --all)   run_all ;;
+  "")      ;;
+  *)       sed -n '2,20p' "$0" >&2; exit 2 ;;
+esac
+
+# ---------------------------------------------------------------- one run on this Mac
+
+RUN=$(date +%Y-%m-%dT%H:%M:%S)
+HISTORY=$(history_file)
+mkdir -p "$STATE_DIR/runs" "$(dirname "$HISTORY")"
+LOG_FILE="$STATE_DIR/runs/${RUN//:/}.log"
 exec > >(tee "$LOG_FILE") 2>&1
-exec 3>&1              # Duplicate stdout to fd 3
-BASH_XTRACEFD=3        # Send command traces to fd 3 (stdout/main log)
-set -x
+ln -sfn "$LOG_FILE" "$STATE_DIR/latest.log"
+ls -1t "$STATE_DIR"/runs/*.log 2>/dev/null | tail -n +$((LOGS_KEPT + 1)) | while IFS= read -r old; do rm -f "$old"; done
+[ -s "$HISTORY" ] || printf 'run\thost\tstep\tstatus\tseconds\tdetail\n' > "$HISTORY"
 
-# Log return codes after each command
-trap 'echo "==> Exit code: $?"' DEBUG
-
-# Every maintenance step goes through `run`: it remembers the ones that failed for the summary at the end
-# (brew-halsa A13: `set -uo pipefail` without -e continues past errors, so a crashed step must not vanish in the log)
 failed_steps=()
 notes=()
-run() {
-  "$@"
-  local rc=$?
-  [ "$rc" -ne 0 ] && failed_steps+=("$* (exit $rc)")
+
+record() {  # <step> <status> <seconds> <detail>
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$RUN" "$HOST" "$1" "$2" "$3" "$(printf '%s' "$4" | tr '\t\n' '  ' | cut -c1-240)" >> "$HISTORY"
+}
+
+note() {  # <step> <text>
+  notes+=("$2"); record "$1" note 0 "$2"
+}
+
+# The line a reader needs from a failed step: the first error-looking line, else the last line.
+first_error_line() {  # <file>
+  grep -m1 -iE '^(error|fatal|warning: )|error:|^sudo:|failed|not allowed|permission denied' "$1" ||
+    grep -v '^[[:space:]]*$' "$1" | tail -1
+}
+
+# Every maintenance step goes through `run`: timed, logged, one history row
+# (brew-halsa A13: a crashed step must not vanish in the log).
+run() {  # <step> <command...>
+  local step=$1; shift
+  local started=$SECONDS output rc detail=""
+  output=$(mktemp)
+  echo "==> $(date +%T) $step: $*"
+  "$@" 2>&1 | tee "$output"
+  rc=${PIPESTATUS[0]}
+  if [ "$rc" -eq 0 ]; then
+    record "$step" ok $((SECONDS - started)) ""
+  else
+    detail=$(first_error_line "$output")
+    failed_steps+=("$step: $detail (exit $rc)")
+    record "$step" failed $((SECONDS - started)) "exit $rc: $detail"
+  fi
+  echo "==> $(date +%T) $step: exit $rc ($((SECONDS - started)) s)"
+  rm -f "$output"
   return "$rc"
 }
 
-# Check if zinit is installed, if installed then update zinit plugins
-if command -v zinit &>/dev/null; then
-  echo "Updating zinit plugins..."
-  run zinit self-update
-  run zinit update --all --parallel
+finish() {  # <status>
+  local status=$1
+  echo
+  if [ "${#failed_steps[@]}" -eq 0 ] && [ "$status" = ok ]; then
+    echo "==> mac-maint: all steps OK"
+  else
+    [ "$status" = ok ] && status=failed
+    printf '==> FAILED: %s\n' "${failed_steps[@]}"
+  fi
+  [ "${#notes[@]}" -gt 0 ] && printf '==> NOTE: %s\n' "${notes[@]}"
+  record summary "$status" "$SECONDS" "${#failed_steps[@]} failed, ${#notes[@]} notes, log $LOG_FILE"
+  echo "==> log: $LOG_FILE  history: $HISTORY  (mac-maint report)"
+  [ "$status" = ok ]
+  exit
+}
+
+# Before anything changes: sudo must already do what brew and mas will ask of it later.
+# brew runs pkgutil and installer through `sudo -E` (2026-12-07: an autonomy window without SETENV
+# refused it halfway through a cask upgrade and left BankID.app deleted); mas 7 runs itself through sudo.
+sudo_precheck() {
+  local err
+  if [ -t 0 ]; then
+    sudo -v || { failed_steps+=("sudo: no password given"); return 1; }
+  elif ! sudo -n -v 2>/dev/null; then
+    failed_steps+=("sudo: needs a password and there is no terminal - open an autonomy window")
+    return 1
+  fi
+  local probes=("-E /usr/sbin/pkgutil --pkgs" "-E /usr/sbin/installer -vers")
+  command -v mas >/dev/null && probes+=("$(command -v mas) version")
+  local probe
+  for probe in "${probes[@]}"; do
+    # shellcheck disable=SC2086 # the probe is a word list on purpose
+    if ! err=$(sudo -n $probe 2>&1 >/dev/null); then
+      failed_steps+=("sudo $probe: ${err:-refused} - in an autonomy window: autonomy on (it has SETENV and mas)")
+    fi
+  done
+  [ "${#failed_steps[@]}" -eq 0 ]
+}
+
+tailscale_connected() {
+  [ -x "$TAILSCALE_CLI" ] && "$TAILSCALE_CLI" status >/dev/null 2>&1
+}
+
+# An upgrade of Tailscale (cask or App Store) can leave it stopped or stuck in "connecting"
+# (rasmus 2026-12-07: ssh over the tailnet gone). Only a Tailscale that was up before is brought back.
+restore_tailscale() {
+  tailscale_connected && return 0
+  echo "==> $(date +%T) tailscale: down after the upgrades, restarting the app"
+  pkill -x Tailscale; sleep 4
+  open -a Tailscale
+  local i
+  for i in 1 2 3 4 5 6; do sleep 5; tailscale_connected && break; done
+  tailscale_connected || "$TAILSCALE_CLI" up >/dev/null 2>&1 &
+  for i in 1 2 3 4; do sleep 5; tailscale_connected && break; done
+  if tailscale_connected; then
+    note tailscale "Tailscale stopped during the upgrades and was restarted"
+  else
+    failed_steps+=("tailscale: still down after a restart - open the Tailscale app")
+    record tailscale failed 0 "still down after a restart"
+  fi
+}
+
+# A cask upgrade that fails after its uninstall leaves the app deleted while brew still lists the
+# old version (BankID 2026-12-07). Every installed cask's app must exist: the app artifact's
+# target, or for a pkg cask the .app its receipt lists.
+check_casks() {
+  command -v jq >/dev/null || { note cask-check "skipped: jq is not installed"; return; }
+  local started=$SECONDS missing=() token kind ref app
+  while IFS=$'\t' read -r token kind ref; do
+    [[ " ${missing[*]-} " == *" $token ("* ]] && continue  # one entry per cask
+    case $kind in
+      app) [ -e "$ref" ] || missing+=("$token ($ref)") ;;
+      pkg) app=$(grep -m1 -E '^Applications/[^/]+\.app$' <<< "$(pkgutil --files "$ref" 2>/dev/null)") || continue
+           [ -e "/$app" ] || missing+=("$token (/$app)") ;;
+    esac
+  done < <(brew info --cask --installed --json=v2 2>/dev/null | jq -r '
+    .casks[] | .token as $token | .artifacts[] |
+      ( select(.app) | (.app[0] | strings) as $app
+        | [$token, "app", (.target // ("/Applications/" + $app))] ),
+      ( select(.uninstall) | .uninstall[] | objects | .pkgutil // empty
+        | (if type == "array" then .[] else . end) | [$token, "pkg", .] )
+    | @tsv')
+  if [ "${#missing[@]}" -eq 0 ]; then
+    record cask-check ok $((SECONDS - started)) ""
+  else
+    local entry
+    for entry in "${missing[@]}"; do failed_steps+=("cask app missing: $entry - brew reinstall --cask ${entry%% *}"); done
+    record cask-check failed $((SECONDS - started)) "missing: ${missing[*]}"
+  fi
+}
+
+echo "==> mac-maint $HOST $RUN"
+
+sudo_precheck || { record sudo-precheck aborted 0 "${failed_steps[*]}"; finish aborted; }
+record sudo-precheck ok 0 ""
+
+tailscale_was_up=false
+tailscale_connected && tailscale_was_up=true
+
+# zinit is a zsh function, never on PATH: load it in zsh to update it and its plugins
+zinit_home="${XDG_DATA_HOME:-$HOME/.local/share}/zinit/zinit.git"
+if [ -f "$zinit_home/zinit.zsh" ]; then
+  run zinit zsh -c 'source "$1/zinit.zsh" && zinit self-update && zinit update --all --parallel' _ "$zinit_home"
 fi
 
-# Start maintenance
-run brew update
-run brew upgrade
+run brew-update brew update
+run brew-upgrade brew upgrade
 
 # Upgrade every cask, including auto-updating ones (1Password, VS Code, Syncthing …).
-# Replaces `brew cu` (buo/cask-upgrade), which broke against Homebrew 6.0.22 — brew-halsa A13, 2026-09-07.
+# Replaces `brew cu` (buo/cask-upgrade), which broke against Homebrew 6.0.22 - brew-halsa A13, 2026-09-07.
 # A greedy run that takes 1password quits the app: the ssh agent and the op CLI are down until Tomas
 # unlocks it again (brew-halsa A17, seen on skalleper 2026-09-08). Relaunch it and say so in the summary.
 onepassword_before=$(brew list --cask --versions 1password 2>/dev/null)
-run brew upgrade --cask --greedy
+run brew-upgrade-cask brew upgrade --cask --greedy
 onepassword_after=$(brew list --cask --versions 1password 2>/dev/null)
 if [ -n "$onepassword_after" ] && [ "$onepassword_before" != "$onepassword_after" ]; then
   pgrep -xq 1Password || open -a 1Password
-  notes+=("1Password was upgraded ($onepassword_after) — unlock it: the ssh agent and op CLI are down until you do")
+  note 1password "1Password was upgraded ($onepassword_after) - unlock it: the ssh agent and op CLI are down until you do"
 fi
 
-# App Store apps — all except Xcode (id 497799835): mas downloads its 2.35 GB and then hangs in the
-# install step (three runs on skalleper 2026-09-08, brew-halsa E2); Xcode is updated in the App Store app.
+# App Store apps - all except Xcode: mas downloads its 2.35 GB and then hangs in the install step
+# (three runs on skalleper 2026-09-08, brew-halsa E2); Xcode is updated in the App Store app.
 mas_ids=()
-while IFS= read -r id; do [ -n "$id" ] && mas_ids+=("$id"); done < <(mas outdated 2>/dev/null | awk '$1 != "497799835" {print $1}')
+while IFS= read -r id; do [ -n "$id" ] && mas_ids+=("$id"); done < <(mas outdated 2>/dev/null | awk -v xcode="$XCODE_MAS_ID" '$1 != xcode {print $1}')
 if [ "${#mas_ids[@]}" -gt 0 ]; then
-  run mas upgrade "${mas_ids[@]}"
+  run mas-upgrade mas upgrade "${mas_ids[@]}"
 else
-  echo "==> mas: nothing to upgrade (Xcode excluded, App Store app handles it)"
+  record mas-upgrade ok 0 "nothing to upgrade (Xcode excluded)"
 fi
+
+check_casks
+$tailscale_was_up && restore_tailscale
 
 # Vault-hosted Claude Code skills (Valvet/scripts/skills/) get their symlinks in ~/.claude/skills
 # refreshed here, so a skill added on another machine is found on this one too (Tomas 2026-10-30).
-[ -x "$HOME/Sync/Valvet/scripts/link-skills.sh" ] && run "$HOME/Sync/Valvet/scripts/link-skills.sh"
+[ -x "$HOME/Sync/Valvet/scripts/link-skills.sh" ] && run link-skills "$HOME/Sync/Valvet/scripts/link-skills.sh"
 
-# Clean up: remove unused deps, stale downloads, and check for problems
-run brew autoremove
-run brew cleanup
-run brew doctor || true  # warnings (tap bugs, disabled casks) must not turn a clean maintenance run into a failed one (2026-09-07)
+run brew-autoremove brew autoremove
+run brew-cleanup brew cleanup
 
-# Summary: every step that returned non-zero (brew doctor's warnings show up here too — read them, they are not errors)
-set +x
-trap - DEBUG
-if [ "${#failed_steps[@]}" -eq 0 ]; then
-  echo "==> mac-maint: all steps OK"
+# brew doctor's warnings (tap bugs, disabled casks) are notes, not failures (2026-09-07)
+if doctor_output=$(brew doctor 2>&1); then
+  record brew-doctor ok 0 ""
 else
-  printf '==> WARNING: %s\n' "${failed_steps[@]}"
+  note brew-doctor "$(grep -m1 '^Warning' <<< "$doctor_output" || echo 'warnings, see the log')"
 fi
-[ "${#notes[@]}" -gt 0 ] && printf '==> NOTE: %s\n' "${notes[@]}"
-exit 0
+printf '%s\n' "$doctor_output"
+
+finish ok
