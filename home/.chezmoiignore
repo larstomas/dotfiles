@@ -1,4 +1,4 @@
-# ~/.claude is Claude Code's own state (transcripts, history, cache, identity). Only the five
+# ~/.claude is Claude Code's own state (transcripts, history, cache, identity). Only the
 # things below are managed, all as symlinks into ~/Sync since 2026-10-28 — everything else must
 # never be `chezmoi add`ed (decision 2026-09-07).
 .claude/**
@@ -8,6 +8,7 @@
 !.claude/statusline-command.sh
 !.claude/hooks
 !.claude/hooks/tmux-window-name.sh
+!.claude/hooks/tmux-claude-sessions.sh
 !.claude/skills
 !.claude/projects
 !.claude/projects/-Users-tomas-Sync
