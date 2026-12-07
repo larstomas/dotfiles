@@ -56,6 +56,10 @@ export USER_STATE_HOME="${HOME}/Sync/.local/state"
 export EDITOR='code --wait'
 export GIT_EDITOR='code --wait'
 
+## Claude Code: start model for every new session. Wins over "model" in settings.json,
+## which /model rewrites (and Syncthing then spreads) on each switch.
+export ANTHROPIC_MODEL="opus"
+
 ## 1Password
 export PRIVATE_ONEPASSWORD_SUBDOMAIN="backman"
 export SSH_AUTH_SOCK="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
