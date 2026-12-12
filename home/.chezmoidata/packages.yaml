@@ -3,6 +3,7 @@
 #   personal = private Macs only (chezmoi init asks once; work Macs answer no)
 #   work     = work Macs only (the same prompt answered no — skalleper's keep-decisions 2026-09-07)
 #   bigDisk  = only when the system disk is >= 400 GB (derived at chezmoi init)
+#   hosts.<name> = only on that Mac (chezmoi hostname), for what one Mac wants and another does not
 # Removed packages go to archived.yaml (the full history) — never just delete a line.
 # "Claude sessions" in a comment = installed for the Claude Code agents on every Mac (Bash tool);
 #   decided in Valvet/03-projekt/aktiva/claude-over-macarna/snabba-verktyg.md (2026-09-07).
@@ -85,7 +86,6 @@ packages:
       - pdf-expert         # PDF reader & editor
       - quicklook-video    # QuickLook plugin for video files
       - shottr             # screenshot & annotation tool
-      - slack              # team chat - the cask now, the App Store build sits in archived.yaml (Tomas 2026-12-12)
       - syncthing-app      # Syncthing continuous file sync (menu bar)
       - syntax-highlight   # QuickLook source-code highlighting
       - transmit           # FTP/SFTP/cloud file transfer (Panic)
@@ -140,3 +140,7 @@ packages:
     casks: []
     mas:
       - { id: 497799835, name: "Xcode" }                 # Apple IDE & developer tools (~15 GB)
+  hosts:
+    lillebror:
+      casks:
+        - slack            # team chat - not on rasmus (Tomas 2026-12-12); the App Store build sits in archived.yaml

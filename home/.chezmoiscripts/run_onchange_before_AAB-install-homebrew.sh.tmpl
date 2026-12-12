@@ -34,7 +34,7 @@ brew tap {{ . }} || echo ">>> WARNING: brew tap {{ . }} failed — packages from
 {{ end }}
 #- Packages: the lists live in .chezmoidata/packages.yaml.
 #  base = every Mac; personal = private Macs; work = work Macs (not .personal);
-#  bigDisk = system disk >= 400 GB.
+#  bigDisk = system disk >= 400 GB; hosts.<hostname> = that Mac only.
 #  Installed declaratively with a Brewfile generated from those lists (idempotent).
 #  --no-upgrade: install what's missing, but don't upgrade already-installed packages on
 #  every run (mac-maint does upgrades). Non-fatal (|| echo): one unavailable app must not
@@ -56,6 +56,10 @@ brew tap {{ . }} || echo ">>> WARNING: brew tap {{ . }} failed — packages from
 {{-   $casks = concat $casks .packages.bigDisk.casks }}
 {{-   $mas = concat $mas .packages.bigDisk.mas }}
 {{- end }}
+{{- $host := get .packages.hosts .chezmoi.hostname | default dict }}
+{{- $brews = concat $brews (get $host "brews" | default list) }}
+{{- $casks = concat $casks (get $host "casks" | default list) }}
+{{- $mas = concat $mas (get $host "mas" | default list) }}
 brew bundle --no-upgrade --file=/dev/stdin <<EOF || echo ">>> brew bundle: några paket kunde inte installeras (se ovan) — fortsätter ändå"
 {{ range $brews | sortAlpha | uniq -}}
 brew "{{ . }}"
