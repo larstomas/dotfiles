@@ -85,6 +85,7 @@ packages:
       - pdf-expert         # PDF reader & editor
       - quicklook-video    # QuickLook plugin for video files
       - shottr             # screenshot & annotation tool
+      - slack              # team chat - the cask now, the App Store build sits in archived.yaml (Tomas 2026-12-12)
       - syncthing-app      # Syncthing continuous file sync (menu bar)
       - syntax-highlight   # QuickLook source-code highlighting
       - transmit           # FTP/SFTP/cloud file transfer (Panic)
