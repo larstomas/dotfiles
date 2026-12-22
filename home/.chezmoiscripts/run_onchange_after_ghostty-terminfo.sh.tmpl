@@ -1,0 +1,16 @@
+#!/bin/bash
+# Install Ghostty's terminfo entry (xterm-ghostty) into ~/.terminfo, so this Mac understands the
+# TERM an ssh session from Ghostty on another Mac brings with it. Ghostty only points TERMINFO at
+# its app bundle for shells it starts itself; over ssh tmux and friends otherwise fail with
+# "missing or unsuitable terminal: xterm-ghostty" (2026-12-22, rasmus -> lillebror).
+# Re-runs when Ghostty ships a changed entry:
+# {{ $entry := "/Applications/Ghostty.app/Contents/Resources/terminfo/78/xterm-ghostty" }}{{ if stat $entry }}{{ include $entry | sha256sum }}{{ end }}
+set -euo pipefail
+bundle=/Applications/Ghostty.app/Contents/Resources/terminfo
+[ -d "$bundle" ] || { echo "ghostty-terminfo: Ghostty not installed, skipping"; exit 0; }
+# tic warns that old versions may read the description field as an alias; only show output on failure.
+if ! output=$(TERMINFO="$bundle" /usr/bin/infocmp -x xterm-ghostty | /usr/bin/tic -x -o "$HOME/.terminfo" - 2>&1); then
+  echo "ghostty-terminfo: tic failed: $output" >&2
+  exit 1
+fi
+echo "ghostty-terminfo: installed xterm-ghostty in ~/.terminfo"
