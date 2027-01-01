@@ -146,3 +146,4 @@ packages:
       casks:
         - slack            # team chat - not on rasmus (Tomas 2026-12-12); the App Store build sits in archived.yaml
         - plex             # Plex desktop client - lillebror only (Tomas 2026-12-29)
+        - t3-code-cli      # T3 Code server and t3 command - lillebror only (Tomas 2027-01-01)
