@@ -88,6 +88,7 @@ packages:
       - shottr             # screenshot & annotation tool
       - syncthing-app      # Syncthing continuous file sync (menu bar)
       - syntax-highlight   # QuickLook source-code highlighting
+      - t3-code            # T3 Code (Beta) - minimal GUI for AI code agents (Tomas 2027-01-01)
       - transmit           # FTP/SFTP/cloud file transfer (Panic)
       - typora             # minimal Markdown editor
       - visual-studio-code # code editor
